@@ -13,7 +13,7 @@ Each record carries the indexed network's `chainId` and the event's `from`, `amo
 
 ## Consumer contract
 
-- Read at a finality lag: only records with `blockNumber` at or below a final block. On Ethereum that is a block depth below `_meta { block { number } }`; on Base and Base Sepolia it is the chain's `finalized` block, never a block count (0.2 s blocks). Read `_meta { hasIndexingErrors }` first and read nothing while it is true.
+- Read at a finality lag: only records with `blockNumber` at or below a final block. On Ethereum that is a block depth below `_meta { block { number } }`; on Base and Base Sepolia it is the chain's `finalized` block, never a block count (0.2 s blocks). Read `_meta { hasIndexingErrors }` first and read nothing while it is true. That catches non-fatal indexing errors only: a fatal one (such as this mapping's `log.critical`) halts the subgraph, which most likely still reports `false` at the halted head, so also alarm when the head's block time gets old (the backend's lag alarm does).
 - Key an event on `transactionHash` + `logIndex`, never on `nonce` or `id` alone, and filter on `contract` (and `chainId`).
 - Treat a record as a pointer, not proof: verify the log on-chain before paying.
 - `prune: auto` keeps only recent history for block-pinned queries (`block: { number: N }`), so pin only to a recent block. Queries at the current block see every record.
