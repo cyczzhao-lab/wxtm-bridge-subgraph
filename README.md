@@ -68,7 +68,7 @@ The `base-sepolia` and `base` wTARIBridge entries in `networks.json` are placeho
 ### Adding a chain
 
 1. Deploy wTARI on the chain in `wxtm-bridge-contracts`. Its `deployments.json` must have `wTARI`, `wTARIBridge` and `wTARIBridgeStartBlock` for the chain id.
-2. If the chain id is new, add its graph network name to `NETWORK_NAMES` in `scripts/sync-wtari-networks.ts`. Check the name in the supported-network lists of The Graph Studio and Goldsky.
+2. If the chain id is new, add its graph network name to `NETWORK_NAMES` in `scripts/sync-wtari-networks.ts`, and the same name and chain id to `chainIdOf` in `src/tokens-unwrapped.ts` (without it the subgraph stops at the chain's first burn; `pnpm test:scripts` checks the two agree). Check the name in the supported-network lists of The Graph Studio and Goldsky.
 3. Regenerate the wTARIBridge entries in `networks.json`:
    ```sh
    pnpm sync-wtari-networks [path/to/deployments.json]
