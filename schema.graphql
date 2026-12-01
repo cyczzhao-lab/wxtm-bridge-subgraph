@@ -1,5 +1,7 @@
 type TokensUnwrappedRecord @entity(immutable: true) {
   id: ID!
+  # The EVM chain id of the network this deployment indexes.
+  chainId: Int!
   nonce: BigInt!
   signature: String!
   contract: Bytes!
@@ -9,4 +11,8 @@ type TokensUnwrappedRecord @entity(immutable: true) {
   transactionHash: Bytes!
   logIndex: BigInt!
   transactionData: Bytes
+  # The event's fields, as also encoded in transactionData.
+  from: Bytes!
+  amount: BigInt!
+  targetTariAddressRaw: Bytes!
 }

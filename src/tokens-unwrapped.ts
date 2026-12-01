@@ -1,5 +1,12 @@
 import { TokensUnwrappedRecord } from "../generated/schema";
-import { Address, Bytes, ethereum, BigInt } from "@graphprotocol/graph-ts";
+import {
+  Address,
+  Bytes,
+  ethereum,
+  BigInt,
+  dataSource,
+  log,
+} from "@graphprotocol/graph-ts";
 
 // Shared by the wXTMBridge and wTARIBridge handlers; both emit the same TokensUnwrapped event.
 export function saveTokensUnwrappedRecord(
@@ -15,15 +22,32 @@ export function saveTokensUnwrappedRecord(
     event,
     TokensUnwrappedRecordSignature.TokensUnwrapped,
     nonce,
-    data
+    data,
+    from,
+    targetTariAddress,
+    amount
   );
+}
+
+// The chain id of the network this deployment indexes. An unknown network
+// stops indexing rather than writing records under a wrong id.
+function chainIdOf(network: string): i32 {
+  if (network == "mainnet") return 1;
+  if (network == "sepolia") return 11155111;
+  if (network == "base") return 8453;
+  if (network == "base-sepolia") return 84532;
+  log.critical("No chain id for network {}", [network]);
+  return 0;
 }
 
 function insertTokensUnwrappedRecord(
   event: ethereum.Event,
   transactionDataSignature: TokensUnwrappedRecordSignature,
   nonce: BigInt,
-  transactionData: Bytes
+  transactionData: Bytes,
+  from: Address,
+  targetTariAddress: string,
+  amount: BigInt
 ): void {
   let tokensUnwrappedRecord = new TokensUnwrappedRecord(
     `${event.transaction.hash.toHex()}-${event.logIndex.toString()}-${nonce.toString()}`
@@ -38,6 +62,12 @@ function insertTokensUnwrappedRecord(
   tokensUnwrappedRecord.logIndex = event.logIndex;
   tokensUnwrappedRecord.signature = transactionDataSignature;
   tokensUnwrappedRecord.transactionData = transactionData;
+  tokensUnwrappedRecord.chainId = chainIdOf(dataSource.network());
+  tokensUnwrappedRecord.from = from;
+  tokensUnwrappedRecord.amount = amount;
+  // shortcut: the UTF-8 of the string graph-node decoded, which is lossy for an
+  // invalid UTF-8 target; read the log itself if the exact bytes ever matter.
+  tokensUnwrappedRecord.targetTariAddressRaw = Bytes.fromUTF8(targetTariAddress);
 
   tokensUnwrappedRecord.save();
 }

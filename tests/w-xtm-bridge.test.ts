@@ -60,6 +60,16 @@ describe("wXTM Bridge Entity Assertions", () => {
       "TokensUnwrapped"
     );
     assert.fieldEquals("TokensUnwrappedRecord", expectedId, "nonce", "123456");
+    // matchstick's network is mainnet.
+    assert.fieldEquals("TokensUnwrappedRecord", expectedId, "chainId", "1");
+    assert.fieldEquals("TokensUnwrappedRecord", expectedId, "from", from.toHexString());
+    assert.fieldEquals("TokensUnwrappedRecord", expectedId, "amount", "1000000000");
+    assert.fieldEquals(
+      "TokensUnwrappedRecord",
+      expectedId,
+      "targetTariAddressRaw",
+      Bytes.fromUTF8(targetTariAddress).toHexString()
+    );
   });
 
   test("Multiple TokensUnwrappedRecord events created correctly", () => {

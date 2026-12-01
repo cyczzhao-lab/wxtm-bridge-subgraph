@@ -4,8 +4,9 @@ import {
   test,
   clearStore,
   afterAll,
+  dataSourceMock,
 } from "matchstick-as/assembly/index";
-import { Address, BigInt, ethereum } from "@graphprotocol/graph-ts";
+import { Address, BigInt, Bytes, ethereum } from "@graphprotocol/graph-ts";
 import { handleTokensUnwrapped } from "../src/w-tari-bridge";
 import { TokensUnwrappedRecord } from "../generated/schema";
 import { createTokensUnwrappedEvent } from "./w-tari-bridge-utils";
@@ -24,6 +25,7 @@ describe("wTARI Bridge Entity Assertions", () => {
 
     let event = createTokensUnwrappedEvent(from, targetTariAddress, amount, nonce);
     event.address = bridge;
+    dataSourceMock.setNetwork("base-sepolia");
 
     handleTokensUnwrapped(event);
 
@@ -39,6 +41,15 @@ describe("wTARI Bridge Entity Assertions", () => {
     assert.fieldEquals("TokensUnwrappedRecord", id, "contract", bridge.toHexString());
     assert.fieldEquals("TokensUnwrappedRecord", id, "nonce", "42");
     assert.fieldEquals("TokensUnwrappedRecord", id, "signature", "TokensUnwrapped");
+    assert.fieldEquals("TokensUnwrappedRecord", id, "chainId", "84532");
+    assert.fieldEquals("TokensUnwrappedRecord", id, "from", from.toHexString());
+    assert.fieldEquals("TokensUnwrappedRecord", id, "amount", "1000000000");
+    assert.fieldEquals(
+      "TokensUnwrappedRecord",
+      id,
+      "targetTariAddressRaw",
+      Bytes.fromUTF8(targetTariAddress).toHexString()
+    );
 
     let record = TokensUnwrappedRecord.load(id)!;
     let decoded = ethereum
