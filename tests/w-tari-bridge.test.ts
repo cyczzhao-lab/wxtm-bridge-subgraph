@@ -26,6 +26,7 @@ describe("wTARI Bridge Entity Assertions", () => {
 
     let event = createTokensUnwrappedEvent(from, targetTariAddress, amount, nonce);
     event.address = bridge;
+    setReceiptLog(event, from, Bytes.fromUTF8(targetTariAddress), amount, nonce);
     dataSourceMock.setNetwork("base-sepolia");
 
     handleTokensUnwrapped(event);
@@ -61,6 +62,34 @@ describe("wTARI Bridge Entity Assertions", () => {
     assert.addressEquals(sender[0].toAddress(), from);
     assert.stringEquals(sender[1].toString(), targetTariAddress);
     assert.bigIntEquals(decoded[1].toBigInt(), amount);
+  });
+
+  test("the target is not read from another contract's log at the same index", () => {
+    let from = Address.fromString("0x1234567890123456789012345678901234567890");
+    let amount = BigInt.fromI32(7);
+    let nonce = BigInt.fromI32(44);
+    let event = createTokensUnwrappedEvent(from, "tari1real", amount, nonce);
+    event.logIndex = BigInt.fromI32(11);
+    // The receipt's log at this index was emitted by another contract.
+    let realAddress = event.address;
+    event.address = Address.fromString("0x3333333333333333333333333333333333333333");
+    setReceiptLog(event, from, Bytes.fromHexString("0xff"), amount, nonce);
+    event.address = realAddress;
+    let logs = event.receipt!.logs;
+    let other = logs[0];
+    // A genuine log of this event, at the same index, follows it.
+    setReceiptLog(event, from, Bytes.fromUTF8("tari1real"), amount, nonce);
+    event.receipt!.logs = [other, event.receipt!.logs[0]];
+
+    handleTokensUnwrapped(event);
+
+    let id = event.transaction.hash.toHex() + "-11-" + nonce.toString();
+    assert.fieldEquals(
+      "TokensUnwrappedRecord",
+      id,
+      "targetTariAddressRaw",
+      Bytes.fromUTF8("tari1real").toHexString()
+    );
   });
 
   test("targetTariAddressRaw holds the log's exact bytes, even when not UTF-8", () => {

@@ -4,6 +4,8 @@ import {
   Bytes,
   ethereum,
   BigInt,
+  ByteArray,
+  crypto,
   dataSource,
   log,
 } from "@graphprotocol/graph-ts";
@@ -47,9 +49,16 @@ function rawTarget(event: ethereum.Event): Bytes {
 
   if (receipt) {
     const logs = receipt.logs;
+    // Index, emitter and event must all match, so no other log is read.
+    const topic = crypto.keccak256(ByteArray.fromUTF8(TOKENS_UNWRAPPED_SIGNATURE));
 
     for (let i = 0; i < logs.length; i++) {
-      if (logs[i].logIndex.equals(event.logIndex)) {
+      if (
+        logs[i].logIndex.equals(event.logIndex) &&
+        logs[i].address.equals(event.address) &&
+        logs[i].topics.length > 0 &&
+        logs[i].topics[0].equals(topic)
+      ) {
         // A dynamic tuple decodes with its head offset in front.
         const data = Bytes.fromHexString(TUPLE_OFFSET).concat(logs[i].data);
         const decoded = ethereum.decode("(address,bytes,uint256,uint256)", data);
@@ -67,6 +76,9 @@ function rawTarget(event: ethereum.Event): Bytes {
   ]);
   return Bytes.empty();
 }
+
+const TOKENS_UNWRAPPED_SIGNATURE =
+  "TokensUnwrapped(address,string,uint256,uint256)";
 
 const TUPLE_OFFSET =
   "0x0000000000000000000000000000000000000000000000000000000000000020";

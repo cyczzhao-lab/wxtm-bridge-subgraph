@@ -41,6 +41,8 @@ pnpm deploy:wxtm:sepolia --version-label v0.0.<n>   # no `--` before the flags: 
 git checkout subgraph.yaml   # --network rewrote it
 ```
 
+Before the first prod Goldsky deploy of this schema, confirm on the dev Sepolia deployment that a real unwrap indexes, one that is not the first transaction in its block: the handler finds its receipt log by block-wide `logIndex`, emitter and event signature, which only real chain data proves (tests use mocks). If indexing stops with "No decodable TokensUnwrapped log", do not deploy to prod.
+
 Use the versioned query URL (`.../wxtm-bridge/v0.0.<n>`), not `version/latest`. There is no script that deploys the mainnet build to Studio: the `wxtm-bridge` Studio slot is dev, and mainnet goes to Goldsky (see the runbook).
 
 Prod is moving to a Tari-owned Goldsky account as `wxtm-bridge-mainnet`, pinned to a version (runbook: `docs/SUBGRAPH_DEPLOYMENTS.md` in wxtm-bridge-infrastructure). Until then it reads `wxtm-dev` on an account Tari does not control; do not deploy there.
