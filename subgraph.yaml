@@ -23,4 +23,5 @@ dataSources:
       eventHandlers:
         - event: TokensUnwrapped(address,string,uint256,uint256)
           handler: handleTokensUnwrapped
+          receipt: true
       file: ./src/w-xtm-bridge.ts

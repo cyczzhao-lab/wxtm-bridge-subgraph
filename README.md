@@ -4,12 +4,12 @@ Indexes `TokensUnwrapped` events from the bridge contracts into `TokensUnwrapped
 
 Two manifests share the schema:
 
-- `subgraph.yaml`: wXTMBridge on Ethereum (`mainnet`). Handler `src/w-xtm-bridge.ts`.
+- `subgraph.yaml`: wXTMBridge on Ethereum: `mainnet` (prod) and `sepolia` (dev, with `--network sepolia`). Handler `src/w-xtm-bridge.ts`.
 - `subgraph.wtari.yaml`: wTARIBridge, deployed once per EVM registry chain (`base-sepolia`, `base`, ...). Handler `src/w-tari-bridge.ts`.
 
 A subgraph deployment indexes one network. The address and start block per network come from `networks.json`.
 
-Each record carries the indexed network's `chainId` and the event's `from`, `amount` and `targetTariAddressRaw` (the target's UTF-8 bytes), next to the encoded `transactionData`. An unknown network stops indexing (`src/tokens-unwrapped.ts`, `chainIdOf`).
+Each record carries the indexed network's `chainId` and the event's `from`, `amount` and `targetTariAddressRaw` (the target's exact bytes, read from the log in the transaction receipt: both manifests set `receipt: true`), next to the encoded `transactionData`. An unknown network, or a log missing from the receipt, stops indexing (`src/tokens-unwrapped.ts`).
 
 ## Consumer contract
 
@@ -33,7 +33,15 @@ pnpm test
 
 ## wXTM
 
-Studio: `pnpm run deploy` (name `wxtm-bridge`).
+Dev (Graph Studio `wxtm-bridge`) indexes the Sepolia bridge:
+
+```sh
+pnpm codegen
+pnpm run deploy -- --network sepolia --version-label v0.0.<n>
+git checkout subgraph.yaml   # --network rewrote it
+```
+
+Use the versioned query URL (`.../wxtm-bridge/v0.0.<n>`), not `version/latest`. A plain `pnpm run deploy` builds mainnet.
 
 Prod is moving to a Tari-owned Goldsky account as `wxtm-bridge-mainnet`, pinned to a version (runbook: `docs/SUBGRAPH_DEPLOYMENTS.md` in wxtm-bridge-infrastructure). Until then it reads `wxtm-dev` on an account Tari does not control; do not deploy there.
 

@@ -24,7 +24,6 @@ export function saveTokensUnwrappedRecord(
     nonce,
     data,
     from,
-    targetTariAddress,
     amount
   );
 }
@@ -40,13 +39,44 @@ function chainIdOf(network: string): i32 {
   return 0;
 }
 
+// The target exactly as burned. graph-node decodes the string parameter
+// lossily, so it is read as bytes (the same ABI encoding) from the log itself.
+// Without the log, indexing stops rather than record a guess.
+function rawTarget(event: ethereum.Event): Bytes {
+  const receipt = event.receipt;
+
+  if (receipt) {
+    const logs = receipt.logs;
+
+    for (let i = 0; i < logs.length; i++) {
+      if (logs[i].logIndex.equals(event.logIndex)) {
+        // A dynamic tuple decodes with its head offset in front.
+        const data = Bytes.fromHexString(TUPLE_OFFSET).concat(logs[i].data);
+        const decoded = ethereum.decode("(address,bytes,uint256,uint256)", data);
+
+        if (decoded) {
+          return decoded.toTuple()[1].toBytes();
+        }
+      }
+    }
+  }
+
+  log.critical("No decodable TokensUnwrapped log {} in the receipt of {}", [
+    event.logIndex.toString(),
+    event.transaction.hash.toHexString(),
+  ]);
+  return Bytes.empty();
+}
+
+const TUPLE_OFFSET =
+  "0x0000000000000000000000000000000000000000000000000000000000000020";
+
 function insertTokensUnwrappedRecord(
   event: ethereum.Event,
   transactionDataSignature: TokensUnwrappedRecordSignature,
   nonce: BigInt,
   transactionData: Bytes,
   from: Address,
-  targetTariAddress: string,
   amount: BigInt
 ): void {
   let tokensUnwrappedRecord = new TokensUnwrappedRecord(
@@ -65,9 +95,7 @@ function insertTokensUnwrappedRecord(
   tokensUnwrappedRecord.chainId = chainIdOf(dataSource.network());
   tokensUnwrappedRecord.from = from;
   tokensUnwrappedRecord.amount = amount;
-  // shortcut: the UTF-8 of the string graph-node decoded, which is lossy for an
-  // invalid UTF-8 target; read the log itself if the exact bytes ever matter.
-  tokensUnwrappedRecord.targetTariAddressRaw = Bytes.fromUTF8(targetTariAddress);
+  tokensUnwrappedRecord.targetTariAddressRaw = rawTarget(event);
 
   tokensUnwrappedRecord.save();
 }

@@ -5,6 +5,12 @@
       "startBlock": 23332014
     }
   },
+  "sepolia": {
+    "wXTMBridge": {
+      "address": "0x4F31d7FC63FdBcfC119F9A0C0549150B00C356e8",
+      "startBlock": 9010652
+    }
+  },
   "base-sepolia": {
     "wTARIBridge": {
       "address": "0x8b21F505d9c0CeAb12A3a72Df4f808BaE9ef4F1a",

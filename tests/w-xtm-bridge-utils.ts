@@ -1,5 +1,6 @@
 import { newMockEvent } from "matchstick-as";
-import { ethereum, Address, BigInt } from "@graphprotocol/graph-ts";
+import { ethereum, Address, BigInt, Bytes } from "@graphprotocol/graph-ts";
+import { setReceiptLog } from "./receipt-utils";
 import { TokensUnwrapped } from "../generated/wXTMBridge/wXTMBridge";
 
 export function createTokensUnwrappedEvent(
@@ -26,6 +27,14 @@ export function createTokensUnwrappedEvent(
   );
   tokensUnwrappedEvent.parameters.push(
     new ethereum.EventParam("nonce", ethereum.Value.fromUnsignedBigInt(nonce))
+  );
+
+  setReceiptLog(
+    tokensUnwrappedEvent,
+    from,
+    Bytes.fromUTF8(targetTariAddress),
+    amount,
+    nonce
   );
 
   return tokensUnwrappedEvent;
