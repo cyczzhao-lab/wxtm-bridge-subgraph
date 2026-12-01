@@ -37,11 +37,11 @@ Dev (Graph Studio `wxtm-bridge`) indexes the Sepolia bridge:
 
 ```sh
 pnpm codegen
-pnpm run deploy -- --network sepolia --version-label v0.0.<n>
+pnpm deploy:wxtm:sepolia --version-label v0.0.<n>   # no `--` before the flags: pnpm would pass it on
 git checkout subgraph.yaml   # --network rewrote it
 ```
 
-Use the versioned query URL (`.../wxtm-bridge/v0.0.<n>`), not `version/latest`. A plain `pnpm run deploy` builds mainnet.
+Use the versioned query URL (`.../wxtm-bridge/v0.0.<n>`), not `version/latest`. There is no script that deploys the mainnet build to Studio: the `wxtm-bridge` Studio slot is dev, and mainnet goes to Goldsky (see the runbook).
 
 Prod is moving to a Tari-owned Goldsky account as `wxtm-bridge-mainnet`, pinned to a version (runbook: `docs/SUBGRAPH_DEPLOYMENTS.md` in wxtm-bridge-infrastructure). Until then it reads `wxtm-dev` on an account Tari does not control; do not deploy there.
 
