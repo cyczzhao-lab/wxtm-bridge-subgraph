@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
-import { syncWtariNetworks } from "./sync-wtari-networks.ts";
+import { NETWORK_NAMES, syncWtariNetworks } from "./sync-wtari-networks.ts";
 
 const VALID_WTARI = "0x1111111111111111111111111111111111111111";
 const VALID_BRIDGE_PROXY = "0x2222222222222222222222222222222222222222";
@@ -123,5 +124,27 @@ describe("syncWtariNetworks", () => {
         ),
       /must not equal wTARI token address/
     );
+  });
+});
+
+// The mapping's chainIdOf stops indexing on a network it does not know, so
+// every network a deploy can use must be in it, with the same chain id.
+describe("chainIdOf in src/tokens-unwrapped.ts", () => {
+  const source = readFileSync(new URL("../src/tokens-unwrapped.ts", import.meta.url), "utf8");
+  const chainIds = new Map(
+    [...source.matchAll(/if \(network == "([^"]+)"\) return (\d+);/g)].map((m) => [m[1], Number(m[2])]),
+  );
+
+  test("maps every NETWORK_NAMES entry to its chain id", () => {
+    for (const [chainId, network] of Object.entries(NETWORK_NAMES)) {
+      assert.equal(chainIds.get(network), Number(chainId), `chainIdOf has no ${network} -> ${chainId}`);
+    }
+  });
+
+  test("maps every networks.json network", () => {
+    const networks = JSON.parse(readFileSync(new URL("../networks.json", import.meta.url), "utf8"));
+    for (const network of Object.keys(networks)) {
+      assert.ok(chainIds.has(network), `chainIdOf has no ${network}`);
+    }
   });
 });

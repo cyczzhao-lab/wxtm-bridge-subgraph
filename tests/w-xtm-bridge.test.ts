@@ -10,6 +10,7 @@ import {
 import { Address, BigInt, Bytes } from "@graphprotocol/graph-ts";
 import { handleTokensUnwrapped } from "../src/w-xtm-bridge";
 import { createTokensUnwrappedEvent } from "./w-xtm-bridge-utils";
+import { setReceiptLog } from "./receipt-utils";
 
 // Tests structure (matchstick-as >=0.5.0)
 // https://thegraph.com/docs/en/developer/matchstick/#tests-structure-0-5-0
@@ -60,6 +61,16 @@ describe("wXTM Bridge Entity Assertions", () => {
       "TokensUnwrapped"
     );
     assert.fieldEquals("TokensUnwrappedRecord", expectedId, "nonce", "123456");
+    // matchstick's network is mainnet.
+    assert.fieldEquals("TokensUnwrappedRecord", expectedId, "chainId", "1");
+    assert.fieldEquals("TokensUnwrappedRecord", expectedId, "from", from.toHexString());
+    assert.fieldEquals("TokensUnwrappedRecord", expectedId, "amount", "1000000000");
+    assert.fieldEquals(
+      "TokensUnwrappedRecord",
+      expectedId,
+      "targetTariAddressRaw",
+      Bytes.fromUTF8(targetTariAddress).toHexString()
+    );
   });
 
   test("Multiple TokensUnwrappedRecord events created correctly", () => {
@@ -82,6 +93,13 @@ describe("wXTM Bridge Entity Assertions", () => {
       "0xb16081f360e3847006db660bae1c6d1b2e17ec2b"
     );
     secondTokensUnwrappedEvent.logIndex = BigInt.fromI32(2);
+    setReceiptLog(
+      secondTokensUnwrappedEvent,
+      from2,
+      Bytes.fromUTF8(targetTariAddress2),
+      amount2,
+      nonce2
+    );
 
     handleTokensUnwrapped(secondTokensUnwrappedEvent);
 
@@ -118,6 +136,13 @@ describe("wXTM Bridge Entity Assertions", () => {
       "0xc16081f360e3847006db660bae1c6d1b2e17ec2c"
     );
     thirdTokensUnwrappedEvent.logIndex = BigInt.fromI32(3);
+    setReceiptLog(
+      thirdTokensUnwrappedEvent,
+      from3,
+      Bytes.fromUTF8(targetTariAddress3),
+      amount3,
+      nonce3
+    );
 
     handleTokensUnwrapped(thirdTokensUnwrappedEvent);
 
