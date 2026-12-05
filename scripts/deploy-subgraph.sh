@@ -33,22 +33,43 @@ operator_gid=$(/usr/bin/id -g)
 # The account list must show the operator, or it is not a full list. Without
 # getent (macOS, for one) every group-writable path is rejected.
 private_gid=""
-if [ -x /usr/bin/getent ] && group_entry=$(/usr/bin/getent group "$operator_gid") && accounts=$(/usr/bin/getent passwd); then
-  case "${group_entry##*:}" in
-    ""|"$(/usr/bin/id -un)")
-      while IFS=: read -r _name _pw account_uid account_gid _rest; do
-        [ "$account_gid" = "$operator_gid" ] || continue
-        if [ "$account_uid" = "$operator_uid" ]; then
-          private_gid=$operator_gid
-        else
-          private_gid=""
-          break
-        fi
-      done <<ACCOUNTS
+operator_name=$(/usr/bin/id -un)
+if [ -n "$operator_name" ] && [ -x /usr/bin/getent ] && group_entry=$(/usr/bin/getent group "$operator_gid") && accounts=$(/usr/bin/getent passwd); then
+  group_ok=""
+  while IFS= read -r group_line; do
+    case "$group_line" in
+      *:*:*:*:*) group_ok=""; break ;;
+      *:*:*:*) ;;
+      *) group_ok=""; break ;;
+    esac
+    group_members=${group_line##*:}
+    group_prefix=${group_line%:*}
+    group_gid=${group_prefix##*:}
+    group_name=${group_line%%:*}
+    if [ -z "$group_name" ] || [ "$group_gid" != "$operator_gid" ]; then
+      group_ok=""
+      break
+    fi
+    case "$group_members" in
+      ""|"$operator_name") group_ok=1 ;;
+      *) group_ok=""; break ;;
+    esac
+  done <<GROUPS
+$group_entry
+GROUPS
+  if [ -n "$group_ok" ]; then
+    while IFS=: read -r _name _pw account_uid account_gid _rest; do
+      [ "$account_gid" = "$operator_gid" ] || continue
+      if [ "$account_uid" = "$operator_uid" ]; then
+        private_gid=$operator_gid
+      else
+        private_gid=""
+        break
+      fi
+    done <<ACCOUNTS
 $accounts
 ACCOUNTS
-      ;;
-  esac
+  fi
 fi
 # Prints the path if another user can write it. With "ancestor", a sticky
 # writable directory passes.
@@ -160,7 +181,18 @@ trusted_tool() {
       return 1
     }
     hop=${tool_dir%/}/${hop##*/}
+    case "$hop" in
+      "$repo_real"|"$repo_real"/*)
+        echo "deploy: refusing $1 at '$found' resolving inside the checkout to '$hop'" >&2
+        return 1
+        ;;
+    esac
+    trusted_dir "$tool_dir" "refusing $1 at '$found' resolving to '$hop'" || return 1
     [ -L "$hop" ] || break
+    if ! bad_link=$(/usr/bin/find "$hop" -prune \( ! -user 0 ! -user "$operator_uid" \) -print) || [ -n "$bad_link" ]; then
+      echo "deploy: refusing $1 at '$found' resolving to '$hop': symlink owner is unsafe" >&2
+      return 1
+    fi
     hops=$((hops + 1))
     if [ "$hops" -gt 40 ]; then
       echo "deploy: refusing $1 at '$found': too many symlinks" >&2
@@ -168,17 +200,18 @@ trusted_tool() {
     fi
     link=$(/usr/bin/readlink "$hop")
     case "$link" in
+      ""|*/)
+        echo "deploy: refusing $1 at '$found': invalid symlink target '$link'" >&2
+        return 1
+        ;;
       /*) hop=$link ;;
       *) hop=$tool_dir/$link ;;
     esac
   done
-  case "$hop" in
-    "$repo_real"|"$repo_real"/*)
-      echo "deploy: refusing $1 at '$found' resolving inside the checkout to '$hop'" >&2
-      return 1
-      ;;
-  esac
-  trusted_dir "$tool_dir" "refusing $1 at '$found' resolving to '$hop'" || return 1
+  if [ ! -f "$hop" ] || [ ! -x "$hop" ]; then
+    echo "deploy: refusing $1 at '$found' resolving to '$hop': target is not an executable file" >&2
+    return 1
+  fi
   if ! rejected=$(untrusted "$hop" self) || [ -n "$rejected" ]; then
     echo "deploy: refusing $1 at '$found' resolving to '$hop': file owner or group/world write permissions are unsafe" >&2
     return 1
@@ -226,6 +259,11 @@ fi
 
 if [ -n "$version" ] && ! "$jq" -n -e --arg v "$version" '$v | test("\\A[0-9A-Za-z._-]+\\z")' >/dev/null; then
   echo "invalid version label: $version (expected ASCII alphanumeric, '.', '_', or '-')" >&2
+  exit 1
+fi
+
+if ! "$jq" -n -e --arg n "$network" '$n | test("\\A[a-z0-9][a-z0-9-]*\\z")' >/dev/null; then
+  echo "invalid network name: $network (expected lowercase ASCII alphanumeric and '-', starting with alphanumeric)" >&2
   exit 1
 fi
 
@@ -300,6 +338,22 @@ trap 'on_signal HUP 129' HUP
 trap 'on_signal INT 130' INT
 trap 'on_signal TERM 143' TERM
 
+# Scrub archive, Node, and package-manager overrides inherited from the caller or outer `pnpm run`.
+for env_var in $("$awk" 'BEGIN {
+  for (k in ENVIRON) {
+    if (k !~ /^[A-Za-z_][A-Za-z0-9_]*$/) continue
+    lk = tolower(k)
+    if (lk ~ /^(pnpm_config_|npm_config_|npm_package_|npm_lifecycle_)/ ||
+        lk == "tar_options" || lk == "node_options" || lk == "node_path" ||
+        lk == "node" || lk == "npm_execpath" || lk == "npm_node_execpath" ||
+        lk == "init_cwd" || lk == "pnpm_script_src_dir") {
+      print k
+    }
+  }
+}'); do
+  unset "$env_var"
+done
+
 GIT_ATTR_NOSYSTEM=1 "$trusted_git" -c core.attributesFile=/dev/null --no-replace-objects archive --format=tar "$sha" > "$workspace/source.tar"
 "$tar" -xf "$workspace/source.tar" -C "$workspace"
 "$rm" "$workspace/source.tar"
@@ -309,7 +363,7 @@ cd "$workspace"
 if ! "$jq" -se --arg n "$network" --arg b "$bridge" '
   length == 1 and (.[0] |
   type == "object"
-  and ($n | test("\\A[a-z0-9-]+\\z"))
+  and ($n | test("\\A[a-z0-9][a-z0-9-]*\\z"))
   and (.[$n] | type == "object" and (.[$b]
     | type == "object" and keys == ["address", "startBlock"]
     and (.address | type == "string" and test("\\A0x[0-9a-fA-F]{40}\\z") and (test("\\A0x0{40}\\z") | not))

@@ -1,5 +1,5 @@
 import { hash } from "node:crypto";
-import { readFileSync, readdirSync, mkdirSync, mkdtempSync, cpSync, symlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, mkdirSync, mkdtempSync, cpSync, symlinkSync, rmSync, writeFileSync } from "node:fs";
 import { resolve, join, basename } from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -19,6 +19,17 @@ if (hash("sha256", bytes) !== expected) {
 }
 // Keep compilation outputs and failure artifacts out of the source checkout.
 const root = resolve(import.meta.dirname, "..");
+const requiredGenerated = [
+  "generated/schema.ts",
+  "generated/wXTMBridge/wXTMBridge.ts",
+  "generated/wTARIBridge/wTARIBridge.ts",
+];
+const missingGenerated = requiredGenerated.filter(rel => !existsSync(join(root, rel)));
+if (missingGenerated.length > 0) {
+  console.error(`Missing generated types (${missingGenerated.join(", ")}). Run 'pnpm codegen && pnpm codegen:wtari' first.`);
+  process.exit(1);
+}
+const excludedRootEntries = new Set(["tests", "build", "coverage", "coverage.json", ".git"]);
 const cache = join(root, "node_modules/.cache");
 mkdirSync(cache, { recursive: true });
 const workspace = mkdtempSync(join(cache, "matchstick-run-"));
@@ -29,7 +40,7 @@ try {
     recursive: true, filter: source => basename(source) !== ".bin",
   });
   for (const entry of readdirSync(root)) {
-    if (entry !== "tests") symlinkSync(join(root, entry), join(workspace, entry));
+    if (!excludedRootEntries.has(entry)) symlinkSync(join(root, entry), join(workspace, entry));
   }
   const result = spawnSync(executable, ["--recompile", ...process.argv.slice(2)], { cwd: workspace, stdio: "inherit" });
   if (result.error) console.error(`Cannot execute Matchstick: ${result.error.message}`);

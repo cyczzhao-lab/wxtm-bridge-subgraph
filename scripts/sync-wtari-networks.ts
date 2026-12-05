@@ -65,6 +65,7 @@ export function syncWtariNetworks(
       throw new Error(`Chain ${chainId} entry in deployments.json must be a JSON object`);
     }
     const tokens = chainId === "1" || chainId === "11155111" ? ["wTARI", "wXTM"] : ["wTARI"];
+    const seenAddresses = new Map<string, string>();
     for (const token of tokens) {
       const bridge = `${token}Bridge`;
       const tokenKeys = Object.keys(dep).filter((key) => key.startsWith(token));
@@ -80,14 +81,27 @@ export function syncWtariNetworks(
           `Chain ${chainId} has ${token} keys (${tokenKeys.join(", ")}) but no valid non-zero ${token} address`
         );
       }
+      const normalizedToken = tokenAddress.toLowerCase();
+      if (seenAddresses.has(normalizedToken)) {
+        throw new Error(
+          `Chain ${chainId} ${token} address ${tokenAddress} must be distinct from ${seenAddresses.get(normalizedToken)}`
+        );
+      }
+      seenAddresses.set(normalizedToken, token);
       const address = dep[bridge];
       if (!isNonZeroAddress(address)) {
         throw new Error(`Chain ${chainId} has ${token} but no valid non-zero ${bridge} address`);
       }
       const normalizedAddress = address.toLowerCase();
-      if (normalizedAddress === tokenAddress.toLowerCase()) {
+      if (normalizedAddress === normalizedToken) {
         throw new Error(`Chain ${chainId} ${bridge} address ${address} must not equal ${token} token address`);
       }
+      if (seenAddresses.has(normalizedAddress)) {
+        throw new Error(
+          `Chain ${chainId} ${bridge} address ${address} must be distinct from ${seenAddresses.get(normalizedAddress)}`
+        );
+      }
+      seenAddresses.set(normalizedAddress, bridge);
       const proxy = dep[`${bridge}_Proxy`];
       if (Object.hasOwn(dep, `${bridge}_Proxy`) &&
           (!isNonZeroAddress(proxy) || proxy.toLowerCase() !== normalizedAddress)) {
@@ -105,8 +119,11 @@ export function syncWtariNetworks(
       }
       // Published wXTM deployments do not export start blocks. Keep the reviewed
       // block only while the bridge address still matches; replacements need one.
-      const previousNetwork = networks[network];
-      const previous = isPlainObject(previousNetwork) ? previousNetwork[bridge] : undefined;
+      const previousNetwork = Object.hasOwn(networks, network) ? networks[network] : undefined;
+      const previous =
+        isPlainObject(previousNetwork) && Object.hasOwn(previousNetwork, bridge)
+          ? previousNetwork[bridge]
+          : undefined;
       const startBlockKey = `${bridge}StartBlock`;
       const startBlock = Object.hasOwn(dep, startBlockKey) ? dep[startBlockKey] :
         (token === "wXTM" && isPlainObject(previous) &&
@@ -127,7 +144,19 @@ export function syncWtariNetworks(
   return updated;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+function isMainModule(): boolean {
+  if (!process.argv[1]) return false;
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
+  } catch {
+    return import.meta.url === pathToFileURL(process.argv[1]).href;
+  }
+}
+
+if (isMainModule()) {
+  if (process.argv.length > 3) {
+    throw new Error("usage: sync-wtari-networks.ts [path/to/deployments.json]");
+  }
   const deploymentsPath = process.argv[2] ?? DEFAULT_DEPLOYMENTS;
   const deployments = JSON.parse(readFileSync(deploymentsPath, "utf8"));
   const registry = realpathSync(NETWORKS_FILE);

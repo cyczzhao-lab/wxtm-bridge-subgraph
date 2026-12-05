@@ -109,14 +109,15 @@ test("the wTARI build step compiles with an empty registry and fails on unreadab
     writeFileSync(join(bin, "pnpm"), `#!/bin/sh
 printf '%s\\n' "$*"
 if [ "$1" = exec ]; then
+  [ -z "\${DRAIN_STDIN:-}" ] || cat >/dev/null
   printf 'network: %s\\n' "$6" > "$4"
   [ "$6" != "$FAIL_NETWORK" ]
 fi
 `, { mode: 0o755 });
-    const run = (registry: string, failNetwork = "") => {
+    const run = (registry: string, failNetwork = "", extraEnv: Record<string, string> = {}) => {
       writeFileSync(join(fixture, "networks.json"), registry);
       return spawnSync("bash", [new URL("scripts/build-wtari-ci.sh", root).pathname], {
-        cwd: fixture, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAIL_NETWORK: failNetwork },
+        cwd: fixture, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAIL_NETWORK: failNetwork, ...extraEnv },
       });
     };
     const empty = run("{}");
@@ -125,7 +126,7 @@ fi
     const placeholder = { address: `0x${"0".repeat(40)}`, startBlock: 0 };
     const live = { address: `0x${"1".repeat(40)}`, startBlock: 5 };
     const registry = JSON.stringify({ base: { wTARIBridge: placeholder }, "base-sepolia": { wTARIBridge: live } });
-    const configured = run(registry);
+    const configured = run(registry, "", { DRAIN_STDIN: "1" });
     assert.equal(configured.status, 0, configured.stderr);
     assert.match(configured.stdout, /^exec graph build \S+ --network base$/m);
     assert.match(configured.stdout, /^exec graph build \S+ --network base-sepolia$/m);
@@ -135,6 +136,8 @@ fi
     for (const registry of ["", "{", "{} {}", "[]", '{"base":null}', '{"base":{"wTARIBridge":null}}', '{"base":{"wTARIBridge":{}}}',
       JSON.stringify({ "-base": { wTARIBridge: live } }),
       JSON.stringify({ base: { wTARIBridge: { ...live, startBlock: -1 } } }),
+      JSON.stringify({ base: { wTARIBridge: { address: live.address, startBlock: 0 } } }),
+      JSON.stringify({ base: { wTARIBridge: { address: placeholder.address, startBlock: 5 } } }),
     ]) {
       const invalid = run(registry);
       assert.notEqual(invalid.status, 0, registry);
@@ -218,4 +221,28 @@ test("test_readme_requires_infrastructure_update_before_sha_url_promotion", () =
   assert.match(readme, /checkProdSubgraphUrl.*check-ootle-chains\.ts/);
   assert.match(readme, /owner.*credentials/);
   assert.doesNotMatch(readme, /infrastructure check rejects a prod URL without a version/);
+});
+test("test_matchstick_runner_checks_codegen_and_excludes_mutable_checkout_dirs", { skip: !existsSync(new URL("node_modules/.cache/matchstick/0.6.0/binary-linux-22", root)) }, () => {
+  const runner = read("scripts/test-subgraph.mjs");
+  for (const excluded of ["build", "coverage", ".git"]) {
+    assert.ok(runner.includes(`"${excluded}"`), `test-subgraph.mjs must not symlink ${excluded} from checkout`);
+  }
+  const fixture = mkdtempSync(new URL("native-codegen-check-", new URL("node_modules/.cache/", root)));
+  try {
+    mkdirSync(join(fixture, "scripts"));
+    cpSync(new URL("scripts/test-subgraph.mjs", root), join(fixture, "scripts/test-subgraph.mjs"));
+    for (const name of ["tests", "src", "abis", "subgraph.yaml", "schema.graphql", "tsconfig.json", "package.json"]) {
+      cpSync(new URL(name, root), join(fixture, name), { recursive: true });
+    }
+    symlinkSync(new URL("node_modules", root).pathname, join(fixture, "node_modules"), "dir");
+    const missingGen = spawnSync(process.execPath, [join(fixture, "scripts/test-subgraph.mjs")], {
+      cwd: fixture,
+      encoding: "utf8",
+      env: { ...process.env, MATCHSTICK_BINARY: new URL("node_modules/.cache/matchstick/0.6.0/binary-linux-22", root).pathname },
+    });
+    assert.notEqual(missingGen.status, 0);
+    assert.match(missingGen.stderr, /pnpm codegen && pnpm codegen:wtari/);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
 });

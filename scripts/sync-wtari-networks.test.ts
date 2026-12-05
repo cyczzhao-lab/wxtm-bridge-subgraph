@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
@@ -208,4 +208,72 @@ test("test_sync_mainnet_wxtm_checks_proxy_token_and_block", () => {
   assert.throws(() => syncWtariNetworks({ "1": { ...deployments["1"], wXTMBridge_Proxy: VALID_BRIDGE_IMPL } }, networks), /does not match/);
   assert.throws(() => syncWtariNetworks({ "1": { ...deployments["1"], wXTMBridge: VALID_WTARI } }, networks), /token address/);
   assert.throws(() => syncWtariNetworks(deployments, { mainnet: { wXTMBridge: { address: VALID_BRIDGE_PROXY, startBlock: 0 } } }), /StartBlock/);
+});
+
+test("the sync CLI executes when invoked via a symlinked path and rejects unexpected arguments", () => {
+  const cache = fileURLToPath(new URL("../node_modules/.cache/", import.meta.url));
+  mkdirSync(cache, { recursive: true });
+  const cwd = mkdtempSync(join(cache, "network-sync-symlink-"));
+  try {
+    const registry = join(cwd, "networks.json");
+    writeFileSync(registry, "{}\n");
+    writeFileSync(
+      join(cwd, "deployments.json"),
+      JSON.stringify({
+        "8453": {
+          wTARI: VALID_WTARI,
+          wTARIBridge: VALID_BRIDGE_PROXY,
+          wTARIBridgeStartBlock: 456,
+        },
+      }),
+    );
+    const realScript = fileURLToPath(new URL("./sync-wtari-networks.ts", import.meta.url));
+    const linkedScript = join(cwd, "sync-link.ts");
+    symlinkSync(realScript, linkedScript);
+
+    const extra = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", "--no-warnings", linkedScript, "deployments.json", "unexpected.json"],
+      { cwd, encoding: "utf8" },
+    );
+    assert.notEqual(extra.status, 0);
+    assert.deepEqual(JSON.parse(readFileSync(registry, "utf8")), {});
+
+    const ok = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", "--no-warnings", linkedScript, "deployments.json"],
+      { cwd, encoding: "utf8" },
+    );
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(registry, "utf8")), {
+      base: { wTARIBridge: { address: VALID_BRIDGE_PROXY, startBlock: 456 } },
+    });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("rejects cross-asset address collisions between wTARI and wXTM on Ethereum chains", () => {
+  const otherToken = "0x4444444444444444444444444444444444444444";
+  const otherBridge = "0x5555555555555555555555555555555555555555";
+  const baseDual = {
+    wTARI: VALID_WTARI,
+    wTARIBridge: VALID_BRIDGE_PROXY,
+    wTARIBridgeStartBlock: 100,
+    wXTM: otherToken,
+    wXTMBridge: otherBridge,
+    wXTMBridgeStartBlock: 200,
+  };
+  assert.doesNotThrow(() => syncWtariNetworks({ "1": baseDual }, {}, () => {}));
+  for (const collision of [
+    { ...baseDual, wXTMBridge: VALID_BRIDGE_PROXY.toLowerCase() },
+    { ...baseDual, wXTMBridge: VALID_WTARI },
+    { ...baseDual, wTARIBridge: otherToken },
+    { ...baseDual, wXTM: VALID_WTARI },
+  ]) {
+    assert.throws(
+      () => syncWtariNetworks({ "1": collision }, {}, () => {}),
+      /must be distinct/,
+    );
+  }
 });

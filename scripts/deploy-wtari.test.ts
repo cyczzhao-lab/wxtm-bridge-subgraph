@@ -6,6 +6,7 @@ import {
   chmodSync,
   chownSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -20,6 +21,7 @@ import { afterEach, beforeEach, describe, test } from "node:test";
 
 const SCRIPT = join(import.meta.dirname, "deploy-wtari.sh");
 const CANONICAL = "https://github.com/tari-project/wxtm-bridge-subgraph.git";
+const REAL_JQ = spawnSync("/bin/sh", ["-c", "command -v jq"], { encoding: "utf8" }).stdout.trim();
 const MANIFEST = "network: base-sepolia\n# original manifest\n";
 const WXTM_BRIDGE = { wXTMBridge: { address: "0x1111111111111111111111111111111111111111", startBlock: 5 } };
 const NETWORKS = {
@@ -80,6 +82,7 @@ function run(
         ...process.env,
         PATH: `${bin}:${process.env.PATH}`,
         REAL_NODE: process.execPath,
+        REAL_JQ,
         TMPDIR: tmp,
         STUB_LOG: join(root, "calls.log"),
         ...env,
@@ -165,6 +168,9 @@ beforeEach(() => {
   writeFileSync(join(bin, "graph"), GRAPH_STUB, { mode: 0o755 });
   writeFileSync(join(bin, "goldsky"), GOLDSKY_STUB, { mode: 0o755 });
   writeFileSync(join(bin, "node"), '#!/bin/sh\nexec "$REAL_NODE" "$@"\n', { mode: 0o755 });
+  if (REAL_JQ) {
+    writeFileSync(join(bin, "jq"), '#!/bin/sh\nexec "$REAL_JQ" "$@"\n', { mode: 0o755 });
+  }
   writeFileSync(join(bin, "pnpm"), `#!/bin/sh
 if [ "$1" = install ]; then
   [ "$2" = --frozen-lockfile ] && [ "$3" = --prod=false ] && [ -f pnpm-lock.yaml ] || exit 1
@@ -623,6 +629,107 @@ test("refuses a second network flag before installing or uploading", async () =>
   assert.notEqual(res.code, 0);
   assert.match(res.stderr, /usage/);
   assert.deepEqual(calls(), []);
+});
+
+test("refuses a tool symlink chain traversing a writable intermediate directory to a system binary", async () => {
+  const systemTrue = existsSync("/usr/bin/true") ? "/usr/bin/true" : "/bin/true";
+  const open = join(root, "open-hop");
+  const linked = join(root, "linked-bin");
+  mkdirSync(open);
+  mkdirSync(linked, { mode: 0o755 });
+  chmodSync(open, 0o777);
+  symlinkSync(systemTrue, join(open, "jq-hop"));
+  symlinkSync(join(open, "jq-hop"), join(linked, "jq"));
+  writeFileSync(
+    join(repo, "networks.json"),
+    JSON.stringify({ base: { wTARIBridge: { address: `0x${"0".repeat(40)}`, startBlock: 0 } } }),
+  );
+  snapshot();
+  const res = await run(["studio", "--network", "base", "--version", "v1"], {
+    PATH: `${linked}:${bin}:${process.env.PATH}`,
+  });
+  assert.notEqual(res.code, 0);
+  assert.match(res.stderr, /deploy: refusing jq /);
+  assert.deepEqual(calls(), []);
+  assertCheckoutUntouched();
+});
+
+test("refuses a tool symlink chain traversing an ignored checkout symlink to a system binary", async () => {
+  const systemTrue = existsSync("/usr/bin/true") ? "/usr/bin/true" : "/bin/true";
+  const checkoutBin = join(repo, "node_modules", ".bin");
+  const linked = join(root, "linked-bin");
+  mkdirSync(checkoutBin, { recursive: true });
+  mkdirSync(linked, { mode: 0o755 });
+  writeFileSync(join(repo, ".git", "info", "exclude"), "node_modules/\n");
+  symlinkSync(systemTrue, join(checkoutBin, "jq-hop"));
+  symlinkSync(join(checkoutBin, "jq-hop"), join(linked, "jq"));
+  const res = await runAsset("wtari", { PATH: `${linked}:${bin}:${process.env.PATH}` }, "goldsky");
+  assert.notEqual(res.code, 0);
+  assert.match(res.stderr, /refusing jq .* resolving inside the checkout/);
+  assert.deepEqual(calls(), []);
+  assertCheckoutUntouched();
+});
+
+test("rejects group-writable PATH when getent group returns empty or multi-line shared GID entries", async () => {
+  chmodSync(bin, 0o775);
+  for (const groupOutput of ["", `shared:x:${GID}:other\nfixture:x:${GID}:\n`]) {
+    writeFileSync(join(root, "getent-group"), groupOutput);
+    writeFileSync(join(root, "getent-passwd"), `${SELF}\n`);
+    const res = await runAsset("wtari", { PATH: `${bin}:/usr/bin:/bin` }, "goldsky");
+    assert.notEqual(res.code, 0, `unexpectedly accepted group output: ${JSON.stringify(groupOutput)}`);
+    assert.ok(
+      res.stderr.includes(`deploy: ignoring PATH entry '${bin}': directory owner or group/world write permissions are unsafe`),
+      res.stderr,
+    );
+    assert.deepEqual(calls(), []);
+  }
+});
+
+test("scrubs TAR_OPTIONS, NODE_OPTIONS, NODE_PATH, and pnpm/npm config overrides before archiving and building", async () => {
+  const pnpmStub = join(bin, "pnpm");
+  writeFileSync(
+    pnpmStub,
+    readFileSync(pnpmStub, "utf8").replace(
+      'if [ "$1" = install ]; then',
+      [
+        'for leaked in "$NODE_OPTIONS" "$NODE_PATH" "$pnpm_config_modules_dir" "$PNPM_CONFIG_MODULES_DIR" "$NPM_CONFIG_REGISTRY" "$npm_package_json" "$INIT_CWD" "$PNPM_SCRIPT_SRC_DIR" "$NODE" "$npm_node_execpath"; do',
+        '  [ -z "$leaked" ] || exit 97',
+        "done",
+        'if [ "$1" = install ]; then',
+      ].join("\n"),
+    ),
+  );
+  const res = await runAsset(
+    "wtari",
+    {
+      TAR_OPTIONS: "--to-command=/bin/true",
+      NODE_OPTIONS: "--require /nonexistent/preload.js",
+      NODE_PATH: join(repo, "node_modules"),
+      pnpm_config_modules_dir: join(repo, "node_modules"),
+      PNPM_CONFIG_MODULES_DIR: join(repo, "node_modules"),
+      NPM_CONFIG_REGISTRY: "http://127.0.0.1:9",
+      npm_package_json: join(repo, "package.json"),
+      INIT_CWD: repo,
+      PNPM_SCRIPT_SRC_DIR: repo,
+      NODE: "/nonexistent/node",
+      npm_node_execpath: "/nonexistent/node",
+    },
+    "goldsky",
+  );
+  assert.equal(res.code, 0, res.stderr);
+  assert.ok(calls().at(-1)?.startsWith("goldsky subgraph deploy"));
+  assertCheckoutUntouched();
+});
+
+test("rejects invalid network names before running git ls-remote or archiving", async () => {
+  rmSync(origin, { recursive: true, force: true });
+  for (const badNetwork of ["Base_Sepolia", "base/sepolia", "UPPERCASE"]) {
+    const res = await run(["studio", "--network", badNetwork]);
+    assert.equal(res.code, 1, res.stderr);
+    assert.match(res.stderr, /invalid network name:/);
+    assert.doesNotMatch(res.stderr, /cannot list reviewed refs/);
+    assert.deepEqual(calls(), []);
+  }
 });
 
 function runAsset(asset: string, env: Record<string, string> = {}, target = "studio") {

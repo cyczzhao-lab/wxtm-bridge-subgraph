@@ -13,7 +13,9 @@ networks=$(jq -sr '
   | if (.key | test("\\A[a-z0-9][a-z0-9-]*\\z"))
     and (.value.wTARIBridge | type == "object" and keys == ["address", "startBlock"]
       and (.address | type == "string" and test("\\A0x[0-9a-fA-F]{40}\\z"))
-      and (.startBlock | type == "number" and . >= 0 and . <= 9007199254740991 and floor == .)) then
+      and (.startBlock | type == "number" and . >= 0 and . <= 9007199254740991 and floor == .)
+      and (((.address | test("\\A0x0{40}\\z")) and .startBlock == 0)
+        or (((.address | test("\\A0x0{40}\\z")) | not) and .startBlock > 0))) then
       .key
     else
       error("invalid wTARI entry for \(.key)")
@@ -29,6 +31,6 @@ else
   cp subgraph.wtari.yaml "$manifest"
   while IFS= read -r network; do
     echo "Building wTARI for $network"
-    pnpm exec graph build "$manifest" --network "$network"
+    pnpm exec graph build "$manifest" --network "$network" < /dev/null
   done <<< "$networks"
 fi
